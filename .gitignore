@@ -1,0 +1,8 @@
+# Everything pushed to this repository must be publishable.
+# Raw material, the holdout split and run outputs stay in .private/.
+.private/
+.env
+.venv/
+.cache/
+__pycache__/
+.DS_Store
