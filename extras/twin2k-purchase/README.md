@@ -37,4 +37,6 @@ PYTHONPATH=. ../.venv/bin/python with_env.py MODEL_API_KEY MODEL_OPENAI_BASE_URL
   ../.venv/bin/harbor run -p ../.cache/tasks/twin2k-purchase-dev -a agents.twin2k_bare_model:BareModel -m gpt-6.1-terra
 ```
 
+Twin-2K-500 profiles are about 95,000 characters. The atypica Persona API takes profiles of up to 20,000, so the `twin2k_persona_api` row is refused unless the API it calls accepts longer profiles; the other rows have no such limit.
+
 The oracle agent (`-a oracle`) answers with the person's own earlier answers.
