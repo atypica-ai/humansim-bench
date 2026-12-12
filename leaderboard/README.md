@@ -6,23 +6,25 @@ Every row of a results table says who answers and how: the model, what it is giv
 
 ## ConceptTest-ZH
 
-Status: pilot (48 people, one study). Official results will be posted here with the first full release of the dataset.
+Status: pilot (3 studies, 97 people). Official results will be posted here with the first full release of the dataset.
 
-Metrics, per person, then averaged over people:
+Each study asks its own questions, so results are reported per study and never averaged across studies. Metrics, per person, then averaged over people:
 
 | Metric | Meaning |
 |---|---|
-| `mae_liking` | Average distance between predicted and real liking, in points on the 1–9 scale |
-| `top_hit` | Did the concept predicted as most liked match one the person liked most |
-| `rank_corr` | Spearman correlation between predicted and real liking across the concepts; left out when either side gives every concept the same score |
+| `mae_<question>` | Average distance between predicted and real answer, in points on that question's scale |
+| `top_hit` | Did the concept predicted highest on the study's primary question match one the person rated highest |
+| `rank_corr` | Spearman correlation between predicted and real answers on the primary question across the concepts; left out when either side gives every concept the same answer |
+| `hit_<question>` | Choice questions: share of concepts where the predicted choice is the real one |
+| `logerr_<question>` | Amount questions: mean of \|ln(predicted / real)\| |
 
-Reference line, no model: every person answers with the average score of all the other people. It knows the concepts but not the person, so it ranks the concepts the same way for everyone.
+Reference line, no model: every person answers what the other people of the same study answered on average (the mean of a scale or an amount, the most common choice). It knows the concepts but not the person, so it ranks the concepts the same way for everyone. A simulator shows it has read the person when it beats this line, on `rank_corr` first.
 
-| Who answers | How | `mae_liking` | `top_hit` | `rank_corr` |
-|---|---|---|---|---|
-| Average of the other 47 people | no profile | 1.22 | 0.58 | 0.29 |
-
-A simulator shows it has read the person when it beats this line, on `rank_corr` first.
+| Study (primary question) | Who answers | How | `mae` on primary | `top_hit` | `rank_corr` |
+|---|---|---|---|---|---|
+| biscuit-2022 (liking, 1–9) | Average of the other 47 people | no profile | 1.22 | 0.58 | 0.29 |
+| toothpaste-2025 (score, 1–5) | Average of the other 39 people | no profile | 0.83 | 0.60 | 0.31 |
+| phone-2024 (attraction, 0–10) | Average of the other 8 people | no profile | 1.55 | 0.11 | −0.07 |
 
 ## Submitting
 
