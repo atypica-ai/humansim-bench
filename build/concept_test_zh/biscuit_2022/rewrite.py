@@ -7,7 +7,7 @@ The raw transcript is not published. A model retells what the person said about 
 a third-person profile: every fact, habit, preference and reason stays; anything that could
 point to the person (name, employer, school) or to the study's client becomes a general
 description. One request per person; finished profiles are kept in
-.private/concept-test-zh/profiles.json, so a rerun only does what is missing. Profiles that go into
+.private/concept-test-zh/biscuit-2022/profiles.json, so a rerun only does what is missing. Profiles that go into
 the public file are read by a person first and edited there by hand where a detail still
 narrows down to one individual.
 """
@@ -18,12 +18,12 @@ from pathlib import Path
 
 import httpx
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "harness"))
 from agents.models import call_gpt  # noqa: E402
 
 MODEL = "gpt-6.1-sol"
-PRIVATE = ROOT / ".private/concept-test-zh"
+PRIVATE = ROOT / ".private/concept-test-zh/biscuit-2022"
 INSTRUCTIONS = """你在为一个公开数据集整理受访者资料。输入是一位真实受访者在一场饼干座谈会开场阶段的问答：主持人的问题，和这个人自己的回答（标"我"）。
 
 把它改写成一份第三人称的人物资料，中文，用"她/他"或"这个人"称呼，不起名字。

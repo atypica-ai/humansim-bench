@@ -1,13 +1,14 @@
-"""Concept-test tasks (ConceptTest-ZH): the person scores product concepts one at a time.
+"""Concept-test tasks (ConceptTest-ZH): the person answers a study's questions about each product
+concept, one concept at a time.
 
     harbor run -p <tasks> -a agents.concept_test:PersonaApi
     harbor run -p <tasks> -a agents.concept_test:BareModel -m gpt-6.1-terra
 
-Both see the same thing: the moderator hands out one concept board after another, in the
-task's order, on one history; the person fills in a private score sheet for each. The Persona
-API row answers through a `fill_score_sheet` action; the bare-model row replies with the
-sheet as JSON. An answer that does not come back readable is asked again, up to MAX_ATTEMPTS
-times; after that the concept stays unanswered, which the verifier scores 0.
+Both see the same thing: the study's setting, then one stimulus after another in the task's
+order (task.json), on one history, each followed by the study's questions; the person answers
+on their own. The Persona API row answers through a `fill_score_sheet` action built from the
+questions; the bare-model row replies with the answers as JSON. An answer that does not come back readable is asked again, up to MAX_ATTEMPTS
+times; after that the stimulus stays unanswered, which the verifier scores 0.
 """
 import json
 import os
@@ -25,60 +26,74 @@ from agents.models import REQUEST_TIMEOUT_SEC, call_claude, call_gpt
 
 MODEL = "atypica-persona-1"
 MAX_ATTEMPTS = 3
-SHEET = (
-    "评分表上要填：\n"
-    "- 整体喜好度：1–9 分，1 特别不喜欢，5 一般，9 特别喜欢\n"
-    "- 新颖程度：1–9 分\n"
-    "- 购买意愿：1–5 分，1 肯定不买，5 肯定会买\n"
-    "- 如果一个月吃 10 次饼干，有几次会吃它：0–10 次"
-)
-FIELDS = {"liking": (1, 9), "novelty": (1, 9), "purchase_intent": (1, 5), "times_of_10": (0, 10)}
 
 
-def stimulus(concept: dict, first: bool) -> str:
-    lead = (
-        "你正在参加一场饼干座谈会。主持人发给每人一张评分表，接下来一款一款给大家看新饼干的产品介绍。"
-        "先只看介绍，还没吃，每人自己在评分表上打分，不和别人商量。\n\n"
-        if first
-        else "主持人发下一张产品介绍。\n\n"
-    )
-    return f"{lead}产品 {concept['id']} 的介绍：{concept['text']}\n\n{SHEET}"
+def sheet_text(questions: list[dict]) -> str:
+    lines = []
+    for q in questions:
+        if q["type"] == "choice":
+            opts = "、".join(f"{lab}（{o}）" for o, lab in zip(q["options"], q.get("labels", q["options"])))
+            lines.append(f"- {q['text']}：选一个，{opts}")
+        else:
+            lines.append(f"- {q['text']}")
+    return "要回答的题目：\n" + "\n".join(lines)
 
 
-def read_sheet(values: dict) -> dict | None:
+def stimulus(task: dict, s: dict, first: bool) -> str:
+    setting = task["setting"]
+    lead = setting["first"] if first else setting["next"]
+    return f"{lead}\n\n{setting['label'].format(id=s['id'])}\n{s['text']}\n\n{sheet_text(task['questions'])}"
+
+
+def read_sheet(questions: list[dict], values: dict) -> dict | None:
+    """The answers if every question has a valid one, else None."""
     sheet = {}
-    for f, (lo, hi) in FIELDS.items():
-        v = values.get(f)
-        if not isinstance(v, (int, float)) or not lo <= v <= hi:
+    for q in questions:
+        v = values.get(q["id"])
+        if q["type"] == "choice":
+            ok = v in q["options"]
+        elif isinstance(v, bool) or not isinstance(v, (int, float)):
+            ok = False
+        elif q["type"] == "amount":
+            ok = v > 0
+        else:
+            ok = q["min"] <= v <= q["max"]
+        if not ok:
             return None
-        sheet[f] = v
+        sheet[q["id"]] = v
     sheet["reason"] = str(values.get("reason", ""))
     return sheet
 
 
-SHEET_TOOL = {
-    "type": "action",
-    "name": "fill_score_sheet",
-    "description": "在自己的评分表上给这款产品打分。",
-    "parameters": {
-        "type": "object",
-        "required": [*FIELDS, "reason"],
-        "properties": {
-            "liking": {"type": "integer", "minimum": 1, "maximum": 9, "description": "整体喜好度"},
-            "novelty": {"type": "integer", "minimum": 1, "maximum": 9, "description": "新颖程度"},
-            "purchase_intent": {"type": "integer", "minimum": 1, "maximum": 5, "description": "购买意愿"},
-            "times_of_10": {"type": "integer", "minimum": 0, "maximum": 10, "description": "一个月吃 10 次饼干，有几次吃它"},
-            "reason": {"type": "string", "description": "喜欢和不喜欢的地方，一两句话"},
-        },
-        "additionalProperties": False,
-    },
-}
+def sheet_tool(questions: list[dict]) -> dict:
+    props = {}
+    for q in questions:
+        if q["type"] == "choice":
+            props[q["id"]] = {"type": "string", "enum": q["options"], "description": q["text"]}
+        elif q["type"] == "amount":
+            props[q["id"]] = {"type": "number", "exclusiveMinimum": 0, "description": f"{q['text']}（{q['unit']}）"}
+        else:
+            kind = "integer" if q.get("step", 1) == 1 else "number"
+            props[q["id"]] = {"type": kind, "minimum": q["min"], "maximum": q["max"], "description": q["text"]}
+    props["reason"] = {"type": "string", "description": "为什么这样答，一两句话"}
+    return {
+        "type": "action",
+        "name": "fill_score_sheet",
+        "description": "把自己对这一款的回答写下来。",
+        "parameters": {"type": "object", "required": list(props), "properties": props, "additionalProperties": False},
+    }
 
 
-async def read_task(environment: BaseEnvironment, logs_dir) -> tuple[str, list[dict]]:
+def json_format(questions: list[dict]) -> str:
+    example = {q["id"]: (q["options"][0] if q["type"] == "choice" else 0) for q in questions}
+    example["reason"] = "一两句话"
+    return json.dumps(example, ensure_ascii=False)
+
+
+async def read_task(environment: BaseEnvironment, logs_dir) -> tuple[str, dict]:
     await environment.download_file("/app/profile.md", logs_dir / "profile.md")
-    await environment.download_file("/app/concepts.json", logs_dir / "concepts.json")
-    return (logs_dir / "profile.md").read_text(), json.loads((logs_dir / "concepts.json").read_text())
+    await environment.download_file("/app/task.json", logs_dir / "task.json")
+    return (logs_dir / "profile.md").read_text(), json.loads((logs_dir / "task.json").read_text())
 
 
 class PersonaApi(BaseAgent):
@@ -95,20 +110,21 @@ class PersonaApi(BaseAgent):
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         base_url = os.environ.get("ATYPICA_BASE_URL", "http://localhost:3000").rstrip("/")
         key = os.environ["ATYPICA_API_KEY"]
-        profile, concepts = await read_task(environment, self.logs_dir)
+        profile, task = await read_task(environment, self.logs_dir)
+        tool = sheet_tool(task["questions"])
         items: list[dict] = []
         answers: dict[str, dict] = {}
         totals = {"input": 0, "cached": 0, "output": 0, "cost": 0.0}
         log_path = self.logs_dir / "requests.jsonl"
         async with httpx.AsyncClient(timeout=300) as client:
-            for i, c in enumerate(concepts):
-                items.append({"type": "stimulus", "content": stimulus(c, first=i == 0)})
+            for i, c in enumerate(task["stimuli"]):
+                items.append({"type": "stimulus", "content": stimulus(task, c, first=i == 0)})
                 for attempt in range(1, MAX_ATTEMPTS + 1):
                     res = await post_with_backoff(
                         client,
                         f"{base_url}/v1/persona/responses",
                         headers={"Authorization": f"Bearer {key}"},
-                        json={"model": MODEL, "profile": profile, "tools": [{"type": "think"}, SHEET_TOOL], "items": items},
+                        json={"model": MODEL, "profile": profile, "tools": [{"type": "think"}, tool], "items": items},
                     )
                     body = res.json()
                     append_log(log_path, {"concept": c["id"], "attempt": attempt, "status": res.status_code, "body": body})
@@ -121,11 +137,11 @@ class PersonaApi(BaseAgent):
                     totals["cost"] += usage.get("cost", 0.0)
                     output = body["output"]
                     last = output[-1] if output else None
-                    sheet = read_sheet(last["arguments"]) if body.get("stop_reason") == "action" and last else None
+                    sheet = read_sheet(task["questions"], last["arguments"]) if body.get("stop_reason") == "action" and last else None
                     if sheet:
                         answers[c["id"]] = sheet
                         items.extend(output)
-                        items.append({"type": "action_result", "action_id": last["id"], "content": "评分表已填好。"})
+                        items.append({"type": "action_result", "action_id": last["id"], "content": "已写好。"})
                         break
         (self.logs_dir / "items.json").write_text(json.dumps(items, indent=1, ensure_ascii=False))
         await write_answers(environment, self.logs_dir, answers)
@@ -137,8 +153,8 @@ class PersonaApi(BaseAgent):
 
 
 INSTRUCTIONS = (
-    "你就是下面资料里的这个人，正在参加一场饼干座谈会。按这个人会怎么打分来打，要符合他是谁，不要按一般人的平均水平打。"
-    '每次只回复一行 JSON，不要别的文字：{"liking": 整数, "novelty": 整数, "purchase_intent": 整数, "times_of_10": 整数, "reason": "一两句话"}'
+    "你就是下面资料里的这个人，正在参加一项消费者调研。按这个人会怎么回答来答，要符合他是谁，不要按一般人的平均水平答。"
+    "每次只回复一行 JSON，不要别的文字：{format}"
 )
 
 
@@ -157,15 +173,15 @@ class BareModel(BaseAgent):
         if not self.model_name:
             raise ValueError("pass the model with -m")
         call = partial(call_claude, max_tokens=400) if self.model_name.startswith("claude") else call_gpt
-        profile, concepts = await read_task(environment, self.logs_dir)
-        system = f"{INSTRUCTIONS}\n\n<profile>\n{profile}\n</profile>"
+        profile, task = await read_task(environment, self.logs_dir)
+        system = f"{INSTRUCTIONS.format(format=json_format(task['questions']))}\n\n<profile>\n{profile}\n</profile>"
         messages: list[dict] = []
         answers: dict[str, dict] = {}
         totals: dict[str, int] = {}
         log_path = self.logs_dir / "requests.jsonl"
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SEC) as client:
-            for i, c in enumerate(concepts):
-                messages.append({"role": "user", "content": stimulus(c, first=i == 0)})
+            for i, c in enumerate(task["stimuli"]):
+                messages.append({"role": "user", "content": stimulus(task, c, first=i == 0)})
                 for attempt in range(1, MAX_ATTEMPTS + 1):
                     reply, usage = await call(client, self.model_name, system, messages)
                     for k, v in usage.items():
@@ -173,7 +189,7 @@ class BareModel(BaseAgent):
                     append_log(log_path, {"concept": c["id"], "attempt": attempt, "reply": reply, "usage": usage})
                     m = re.search(r"\{.*\}", reply, re.S)
                     try:
-                        sheet = read_sheet(json.loads(m.group())) if m else None
+                        sheet = read_sheet(task["questions"], json.loads(m.group())) if m else None
                     except ValueError:
                         sheet = None
                     if sheet:

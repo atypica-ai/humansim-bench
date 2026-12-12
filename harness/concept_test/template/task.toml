@@ -2,7 +2,7 @@ schema_version = "1.4"
 
 [task]
 name = "humansim/concept-test-zh-{id}"
-description = "Predict how one real person scored four new biscuit concepts, from a profile built on what they said earlier in the same session."
+description = "Predict how one real person answered a consumer study's questions about new product concepts, from a profile built on what they said earlier in the same study."
 keywords = ["persona", "simulation", "consumer", "concept-test", "focus-group"]
 
 [metadata]

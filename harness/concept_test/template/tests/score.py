@@ -1,18 +1,27 @@
-"""Score one person's predicted score sheet against their real one.
+"""Score one person's predicted answers against their real ones.
 
-reward        mean over the four concepts of 1 - |predicted liking - real liking| / 8;
-              a missing or unreadable answer scores 0 for that concept
-mae_liking, mae_novelty, mae_purchase   mean absolute error over answered concepts
-times_hit     share of answered concepts where times_of_10 falls in the person's bucket
-top_hit       1 if the concept predicted as most liked is one the person liked most (ties count)
-rank_corr     Spearman correlation of liking across the four concepts (left out if either side is flat)
-answered      share of concepts with a readable answer
+reward        mean over the stimuli of 1 - |predicted - real| / (max - min) on the primary
+              question; a missing or unreadable answer scores 0 for that stimulus. A real
+              answer given as a range ({"min", "max"}) counts as 0 distance anywhere inside it.
+mae_<q>       per scale question: mean absolute distance over the stimuli answered, in the
+              question's own units
+hit_<q>       per choice question: share of answered stimuli where the choice is the real one
+logerr_<q>    per amount question: mean |ln(predicted / real)| over answered stimuli
+top_hit       1 if the stimulus predicted highest on the primary question is one the person
+              rated highest (ties count)
+rank_corr     Spearman correlation on the primary question across the stimuli (left out if
+              either side is flat or a stimulus is unanswered)
+answered      share of stimuli with a readable answer to the primary question
 """
 import json
+import math
 import sys
 
 answers_path, gold_path, out_path = sys.argv[1:4]
 gold = json.load(open(gold_path))
+questions = {q["id"]: q for q in gold["questions"]}
+primary = gold["primary"]
+real = gold["answers"]
 try:
     raw = json.load(open(answers_path))
     if not isinstance(raw, dict):
@@ -21,23 +30,36 @@ except (OSError, ValueError):
     raw = {}
 
 
-def num(v, lo, hi):
+def read(q: dict, v):
+    """The predicted value if it is a valid answer to q, else None."""
+    if q["type"] == "choice":
+        return v if v in q["options"] else None
     try:
         x = float(v)
     except (TypeError, ValueError):
         return None
-    return x if lo <= x <= hi else None
+    if math.isnan(x):
+        return None
+    if q["type"] == "amount":
+        return x if x > 0 else None
+    return x if q["min"] <= x <= q["max"] else None
+
+
+def dist(p: float, g) -> float:
+    if isinstance(g, dict):
+        return max(g["min"] - p, 0, p - g["max"])
+    return abs(p - g)
+
+
+def point(g) -> float:
+    return (g["min"] + g["max"]) / 2 if isinstance(g, dict) else g
 
 
 pred = {}
-for cid in gold:
-    a = raw.get(cid)
-    if not isinstance(a, dict):
-        continue
-    p = {"liking": num(a.get("liking"), 1, 9), "novelty": num(a.get("novelty"), 1, 9),
-         "purchase_intent": num(a.get("purchase_intent"), 1, 5), "times_of_10": num(a.get("times_of_10"), 0, 10)}
-    if all(v is not None for v in p.values()):
-        pred[cid] = p
+for sid in real:
+    a = raw.get(sid)
+    if isinstance(a, dict):
+        pred[sid] = {qid: x for qid, q in questions.items() if (x := read(q, a.get(qid))) is not None}
 
 
 def ranks(xs):
@@ -64,25 +86,30 @@ def spearman(a, b):
     return sum((x - ma) * (y - mb) for x, y in zip(ra, rb)) / (va * vb) ** 0.5
 
 
-ids = list(gold)
-n = len(ids)
-got = [c for c in ids if c in pred]
-mae = lambda f: sum(abs(pred[c][f] - gold[c][f]) for c in got) / len(got) if got else None
+ids = list(real)
+pq = questions[primary]
+span = pq["max"] - pq["min"]
+got = [s for s in ids if primary in pred.get(s, {}) and primary in real[s]]
+scored = [s for s in ids if primary in real[s]]
 result = {
-    "reward": sum(1 - abs(pred[c]["liking"] - gold[c]["liking"]) / 8 for c in got) / n,
-    "mae_liking": mae("liking"),
-    "mae_novelty": mae("novelty"),
-    "mae_purchase": mae("purchase_intent"),
-    "times_hit": sum(gold[c]["times_of_10_min"] <= pred[c]["times_of_10"] <= gold[c]["times_of_10_max"] for c in got) / len(got) if got else None,
-    "top_hit": None,
-    "rank_corr": None,
-    "answered": len(got) / n,
+    "reward": sum(1 - dist(pred[s][primary], real[s][primary]) / span for s in got) / len(scored) if scored else None,
+    "answered": len(got) / len(scored) if scored else None,
 }
-if len(got) == n:
-    pl = [pred[c]["liking"] for c in ids]
-    gl = [gold[c]["liking"] for c in ids]
-    top_pred = max(range(n), key=lambda i: pl[i])
-    result["top_hit"] = 1.0 if gl[top_pred] == max(gl) else 0.0
+for qid, q in questions.items():
+    both = [s for s in ids if qid in pred.get(s, {}) and qid in real[s]]
+    if not both:
+        continue
+    if q["type"] == "scale":
+        result[f"mae_{qid}"] = sum(dist(pred[s][qid], real[s][qid]) for s in both) / len(both)
+    elif q["type"] == "choice":
+        result[f"hit_{qid}"] = sum(pred[s][qid] == real[s][qid] for s in both) / len(both)
+    elif q["type"] == "amount":
+        result[f"logerr_{qid}"] = sum(abs(math.log(pred[s][qid] / real[s][qid])) for s in both) / len(both)
+if scored and len(got) == len(scored):
+    pl = [pred[s][primary] for s in scored]
+    gl = [point(real[s][primary]) for s in scored]
+    top = max(range(len(scored)), key=lambda i: pl[i])
+    result["top_hit"] = 1.0 if gl[top] == max(gl) else 0.0
     result["rank_corr"] = spearman(pl, gl)
 # Harbor reads rewards as numbers: a metric that does not apply is left out, not null.
 result = {k: v for k, v in result.items() if v is not None}

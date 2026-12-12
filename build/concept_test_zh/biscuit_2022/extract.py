@@ -4,11 +4,11 @@
 
 Reads (all private, in .private/):
   raw/txt/<hash>.txt                        focus-group transcripts as plain text
-  concept-test-zh/score_sheet_cells.json    the study's score sheet (xlsx_cells.py output)
-  concept-test-zh/config.json               which transcript is which group, the order each group
+  concept-test-zh/biscuit-2022/score_sheet_cells.json    the study's score sheet (xlsx_cells.py output)
+  concept-test-zh/biscuit-2022/config.json               which transcript is which group, the order each group
                                             saw the concepts in, score-sheet columns, and the names
                                             to replace (the client's brand, staff)
-Writes .private/concept-test-zh/extracted.json: per person, the moderator's questions and the
+Writes .private/concept-test-zh/biscuit-2022/extracted.json: per person, the moderator's questions and the
 person's own answers before the concept section, and the scores they wrote on their private
 sheet before tasting and before the group discussed. Real names become ids here; nothing
 this script writes is published as is (see rewrite.py).
@@ -17,10 +17,10 @@ import json
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PRIVATE = ROOT / ".private"
-cfg = json.loads((PRIVATE / "concept-test-zh/config.json").read_text())
-cells = json.loads((PRIVATE / "concept-test-zh/score_sheet_cells.json").read_text())
+cfg = json.loads((PRIVATE / "concept-test-zh/biscuit-2022/config.json").read_text())
+cells = json.loads((PRIVATE / "concept-test-zh/biscuit-2022/score_sheet_cells.json").read_text())
 # Concept-stage block per concept: liking, novelty, purchase intent, times of 10, expected price.
 FIELDS = ["liking", "novelty", "purchase_intent", "times_of_10", "price"]
 
@@ -91,5 +91,5 @@ for gid, h in cfg["transcripts"].items():
             "warmup": own, "concept_order": list(cfg["concept_order"][gid]), "scores": p["scores"],
         })
     print(gid, "warm-up ends before:", lines[end][:60])
-(PRIVATE / "concept-test-zh/extracted.json").write_text(json.dumps(records, ensure_ascii=False, indent=1))
+(PRIVATE / "concept-test-zh/biscuit-2022/extracted.json").write_text(json.dumps(records, ensure_ascii=False, indent=1))
 print(len(records), "people")
