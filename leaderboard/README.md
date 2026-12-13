@@ -4,6 +4,8 @@ Official scores are computed by atypica.AI on the holdout rows, which are not pu
 
 Every row of a results table says who answers and how: the model, what it is given, and what the run cost.
 
+The atypica Persona API accepts a profile of at most 20,000 characters. When a profile is longer (all `phone-2024` rows), the `atypica-persona-1` row first has gpt-6.1-sol shorten it to 15,000–18,000 characters, from the profile alone, and the row's cost includes that step (`harness/agents/concept_test.py`, `fit_profile`). The datasets keep the full profiles: how a simulator handles a long profile is part of what is measured.
+
 ## ConceptTest-ZH
 
 Status: pilot (3 studies, 97 people). Official results will be posted here with the first full release of the dataset.

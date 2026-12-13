@@ -4,6 +4,8 @@
 # TASKS picks the task set (default: the public dev rows, built by concept_test/generate.py).
 # ATYPICA_BASE_URL picks the Persona API. Keys are read from the repository's .env by
 # with_env.py; ENV_NAMES can map differently named .env variables (see with_env.py).
+# atypica-persona-1 shortens profiles over the Persona API's 20,000-character limit first (see
+# fit_profile in agents/concept_test.py); the shortened profiles are kept in .cache/.
 # To add or drop a row, add or comment out its line below.
 set -euo pipefail
 cd "$(dirname "$0")"
